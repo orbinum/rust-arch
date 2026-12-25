@@ -36,8 +36,8 @@ pub fn barrels(file: &RustFile) -> Vec<Violation> {
 		.filter(|(_, line)| {
 			let code = code_only(line);
 			let item = strip_visibility(code.trim_start());
-			ITEMS.iter().any(|start| item.starts_with(start))
-				&& !(entry_point && item.starts_with("fn main("))
+			let is_main = item.starts_with("fn main(") || item.starts_with("async fn main(");
+			ITEMS.iter().any(|start| item.starts_with(start)) && !(entry_point && is_main)
 		})
 		.map(|(number, _)| {
 			Violation::new(
@@ -83,6 +83,14 @@ mod tests {
 		assert_eq!(flagged("src/main.rs", "mod cli;\nfn main() {}"), 0);
 		assert_eq!(flagged("src/main.rs", "fn other() {}"), 1);
 		assert_eq!(flagged("tests/e2e/main.rs", "fn main() {}"), 1);
+	}
+
+	#[test]
+	fn a_binary_may_hold_an_async_entry_point() {
+		let body = "#[tokio::main]\nasync fn main() {}";
+		assert_eq!(flagged("src/main.rs", body), 0);
+		assert_eq!(flagged("src/main.rs", "async fn main_loop() {}"), 1);
+		assert_eq!(flagged("src/lib.rs", body), 1);
 	}
 
 	#[test]
