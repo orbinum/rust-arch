@@ -1,0 +1,44 @@
+name: CI
+
+# A pull request runs on its own event; a push runs only on main (after the merge).
+# A pass on a push to main starts release.yml on the same commit.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # scripts/check.sh is the whole contract: format, Clippy, tests, and the rules over this
+  # repository's own sources.
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Installs what rust-toolchain.toml pins.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - name: Cache the build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check
+        run: bash scripts/check.sh

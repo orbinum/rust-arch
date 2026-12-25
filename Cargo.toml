@@ -1,0 +1,17 @@
+[package]
+name = "orbinum-arch"
+description = "Orbinum's architecture rules, checked over a repository's Rust sources."
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+license = "Apache-2.0"
+authors = ["Orbinum Technologies <contact@orbinum.network>"]
+repository = "https://github.com/orbinum/rust-arch"
+homepage = "https://github.com/orbinum/rust-arch#readme"
+keywords = ["architecture", "lint", "layers", "orbinum"]
+categories = ["development-tools"]
+include = ["/src", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"

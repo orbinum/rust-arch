@@ -1,0 +1,5 @@
+# This repository's own shape: `orbinum-arch` checks itself in CI.
+tests = "inline"
+
+[crates."."]
+layers = { source = 1, testing = 1, config = 2, rules = 3, check = 4, cli = 5 }
