@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in the commit that sets that
 version in `Cargo.toml`: the release refuses a version with no section.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
 
 ### Fixed
 

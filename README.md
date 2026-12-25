@@ -79,7 +79,7 @@ wrong value is refused.
 ## Use
 
 ```sh
-cargo install orbinum-arch --version 0.1.0 --locked
+cargo install orbinum-arch --version 0.2.0 --locked
 
 orbinum-arch                      # every crate arch.toml lists
 orbinum-arch runtime frame/evm    # only these
