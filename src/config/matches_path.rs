@@ -3,12 +3,15 @@
 
 //! `matches_path`: whether a crate's `path` matches `pattern`, folder by folder: `*` stands
 //! for one folder and `**` for any number of them, none included. So `client/*` matches
-//! `client/db`, and `frame/evm/**` matches `frame/evm` and every crate below it.
+//! `client/db`, and `frame/evm/**` matches `frame/evm` and every crate below it. The crate at
+//! the root, `.`, is no folder deep: `.` and `**` match it, `*` does not.
 
 pub fn matches_path(pattern: &str, path: &str) -> bool {
-	let pattern: Vec<&str> = pattern.split('/').collect();
-	let path: Vec<&str> = path.split('/').collect();
-	matches(&pattern, &path)
+	matches(&folders(pattern), &folders(path))
+}
+
+fn folders(path: &str) -> Vec<&str> {
+	path.split('/').filter(|folder| *folder != ".").collect()
 }
 
 fn matches(pattern: &[&str], path: &[&str]) -> bool {
@@ -46,5 +49,16 @@ mod tests {
 		}
 		assert!(!matches_path("frame/evm/**", "frame/evm-chain-id"));
 		assert!(matches_path("**/fuzz", "a/b/fuzz"));
+	}
+
+	#[test]
+	fn the_root_is_no_folder_deep() {
+		for pattern in [".", "**", "**/**"] {
+			assert!(matches_path(pattern, "."), "{pattern}");
+		}
+		for pattern in ["*", "*/**", "**/*", "runtime"] {
+			assert!(!matches_path(pattern, "."), "{pattern}");
+		}
+		assert!(!matches_path(".", "runtime"));
 	}
 }

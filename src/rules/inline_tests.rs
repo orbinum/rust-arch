@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `inline_tests`: a source file with behaviour (a `fn` with a body before its tests) ends
-//! with its unit tests, a `#[cfg(test)]` module named `tests`, which tests that file.
+//! with its unit tests, a `#[cfg(test)]` module named `tests`, which tests that file:
+//! code after that module is a violation.
 //! Barrels, files without behaviour (types, constant tables, a trait's signatures) and
 //! paths starting with one of `untested` need none. A `tests` module must not live in a
 //! file of its own (`mod tests;`): the tests sit in the file they test.
 
 use super::Violation;
-use crate::source::{has_behaviour, tests_start, RustFile};
+use crate::source::{has_behaviour, tests_end, tests_start, RustFile};
 
 pub fn inline_tests(file: &RustFile, untested: &[String]) -> Vec<Violation> {
 	if !file.rel.starts_with("src/") || untested.iter().any(|prefix| file.rel.starts_with(prefix)) {
@@ -26,7 +27,22 @@ pub fn inline_tests(file: &RustFile, untested: &[String]) -> Vec<Violation> {
 	if file.is_barrel() {
 		return Vec::new();
 	}
-	if tests_start(&body).is_some() || !has_behaviour(&body) {
+	if let Some(start) = tests_start(&body) {
+		return body[tests_end(&body, start)..]
+			.iter()
+			.find(|(_, code)| !code.trim().is_empty())
+			.map(|(number, _)| {
+				Violation::new(
+					&file.rel,
+					*number,
+					"inline_tests",
+					"code after the tests: `mod tests` ends the file",
+				)
+			})
+			.into_iter()
+			.collect();
+	}
+	if !has_behaviour(&body) {
 		return Vec::new();
 	}
 	vec![Violation::new(
@@ -55,6 +71,18 @@ mod tests {
 	fn passes_behaviour_with_its_tests() {
 		let body = "pub fn a() {}\n#[cfg(test)]\nmod tests {\n\t#[test]\n\tfn a() {}\n}";
 		assert_eq!(check("src/x/a.rs", body, &[]), 0);
+	}
+
+	#[test]
+	fn passes_tests_with_attributes_of_their_own() {
+		let body = "pub fn a() {}\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n}\n";
+		assert_eq!(check("src/x/a.rs", body, &[]), 0);
+	}
+
+	#[test]
+	fn flags_code_after_the_tests() {
+		let body = "pub fn a() {}\n#[cfg(test)]\nmod tests {\n}\n\nfn b() {}\nfn c() {}";
+		assert_eq!(check("src/x/a.rs", body, &[]), 1);
 	}
 
 	#[test]

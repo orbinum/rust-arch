@@ -3,58 +3,33 @@
 
 //! `barrels`: a barrel (`lib.rs`, `main.rs`, `mod.rs`) declares modules and re-exports
 //! them, and holds no item: no `fn`, `struct`, `enum`, `impl`, `trait`, `type`, `const`,
-//! `static` or macro, public or not. A binary's `src/main.rs` may hold its `fn main`,
-//! the entry point the compiler asks for there.
+//! `static`, `extern` block or macro, public or not, whatever its qualifiers. A binary's
+//! `src/main.rs` may hold its `fn main`, `async` or not: the entry point the compiler asks
+//! for there.
 
 use super::Violation;
-use crate::source::{code_only, RustFile};
-
-const ITEMS: &[&str] = &[
-	"fn ",
-	"async fn ",
-	"const fn ",
-	"unsafe fn ",
-	"struct ",
-	"enum ",
-	"union ",
-	"impl ",
-	"impl<",
-	"unsafe impl",
-	"trait ",
-	"type ",
-	"const ",
-	"static ",
-	"macro_rules!",
-];
+use crate::source::{item_of, RustFile};
 
 pub fn barrels(file: &RustFile) -> Vec<Violation> {
 	if !file.is_barrel() {
 		return Vec::new();
 	}
 	let entry_point = file.rel == "src/main.rs";
-	file.body()
-		.filter(|(_, line)| {
-			let code = code_only(line);
-			let item = strip_visibility(code.trim_start());
-			ITEMS.iter().any(|start| item.starts_with(start))
-				&& !(entry_point && item.starts_with("fn main("))
+	file.code()
+		.iter()
+		.filter(|(_, code)| {
+			item_of(code.trim_start())
+				.is_some_and(|(_, kind, name)| !(entry_point && kind == "fn" && name == "main"))
 		})
 		.map(|(number, _)| {
 			Violation::new(
 				&file.rel,
-				number,
+				*number,
 				"barrels",
 				"a barrel holds an item: move it to a file of its own",
 			)
 		})
 		.collect()
-}
-
-fn strip_visibility(code: &str) -> &str {
-	["pub(crate) ", "pub(super) ", "pub "]
-		.iter()
-		.find_map(|prefix| code.strip_prefix(prefix))
-		.unwrap_or(code)
 }
 
 #[cfg(test)]
@@ -79,10 +54,39 @@ mod tests {
 	}
 
 	#[test]
+	fn flags_an_item_whatever_its_qualifiers() {
+		for item in [
+			"extern \"C\" fn a() {}",
+			"pub unsafe trait A {}",
+			"pub(in crate::x) fn a() {}",
+			"extern \"C\" {",
+		] {
+			assert_eq!(flagged("src/lib.rs", item), 1, "{item}");
+		}
+		assert_eq!(flagged("src/lib.rs", "extern crate alloc;"), 0);
+	}
+
+	#[test]
 	fn a_binary_may_hold_its_main() {
 		assert_eq!(flagged("src/main.rs", "mod cli;\nfn main() {}"), 0);
 		assert_eq!(flagged("src/main.rs", "fn other() {}"), 1);
 		assert_eq!(flagged("tests/e2e/main.rs", "fn main() {}"), 1);
+	}
+
+	#[test]
+	fn a_binary_may_hold_an_async_main() {
+		let body = "mod cli;\n#[tokio::main]\nasync fn main() {}";
+		assert_eq!(flagged("src/main.rs", body), 0);
+		for rel in ["src/lib.rs", "src/x/mod.rs", "tests/e2e/main.rs"] {
+			assert_eq!(flagged(rel, body), 1, "{rel}");
+		}
+		for other in [
+			"async fn other() {}",
+			"async fn main_loop() {}",
+			"fn mainly() {}",
+		] {
+			assert_eq!(flagged("src/main.rs", other), 1, "{other}");
+		}
 	}
 
 	#[test]

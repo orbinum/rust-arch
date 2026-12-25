@@ -59,6 +59,19 @@ mod tests {
 	}
 
 	#[test]
+	fn a_star_does_not_cover_the_crate_at_the_root() {
+		for pattern in ["*", "*/**"] {
+			let found = messages(&[".", "a"], &format!("ignore = [\"{pattern}\"]"));
+			assert_eq!(found.len(), 1, "{pattern}");
+			assert!(found[0].contains("`.` is not declared"), "{}", found[0]);
+		}
+		for pattern in [".", "**"] {
+			let found = messages(&["."], &format!("ignore = [\"{pattern}\"]"));
+			assert!(found.is_empty(), "{pattern}");
+		}
+	}
+
+	#[test]
 	fn flags_an_undeclared_crate_and_entries_that_name_none() {
 		let found = messages(&["new"], "ignore = [\"old/*\"]\n[crates.gone]");
 		assert_eq!(found.len(), 3);
