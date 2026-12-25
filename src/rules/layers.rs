@@ -32,7 +32,13 @@ pub fn layers(file: &RustFile, ranks: &BTreeMap<String, u8>) -> Vec<Violation> {
 		.map(|segment| segment.trim_end_matches(".rs"));
 	let first = segments.next().unwrap_or(path);
 	let layer = match segments.next() {
-		Some("mod") if rank_of(first).is_none() => return Vec::new(),
+		Some("mod") if rank_of(first).is_none() => {
+			let prefix = format!("{first}/");
+			if ranks.keys().any(|name| name.starts_with(&prefix)) {
+				return Vec::new();
+			}
+			first.to_string()
+		}
 		Some(second) if rank_of(first).is_none() => format!("{first}/{second}"),
 		_ => first.to_string(),
 	};
@@ -252,6 +258,13 @@ mod tests {
 			"mod check_crate;\npub use check_crate::check_crate;"
 		)
 		.is_empty());
+	}
+
+	#[test]
+	fn an_unranked_module_is_not_a_group_barrel() {
+		let found = check("src/other/mod.rs", "pub mod item;");
+		assert_eq!(found.len(), 1);
+		assert!(found[0].contains("layer `other` is not ranked"));
 	}
 
 	#[test]
