@@ -12,7 +12,7 @@ counterpart is [`@orbinum/arch`](https://github.com/orbinum/ts-arch).
 | `header` | A file opens with its `//!` header, on its first line or right after its license notice (a block of `//` lines that starts with a `Copyright` line) |
 | `comments` | That header is the file's only comment: no `///`, `//` or `/* */` below it |
 | `responsibility` | A source file holds at most one public item: a function, or a type with its `impl`s. Constants and type aliases do not count |
-| `barrels` | `lib.rs`, `main.rs` and `mod.rs` only declare modules and re-export them. A binary's `src/main.rs` may hold its `fn main` |
+| `barrels` | `lib.rs`, `main.rs` and `mod.rs` only declare modules and re-export them. A binary's `src/main.rs` may hold its `fn main`, `async` or not |
 | `layers` | Each top module of `src/` is a layer with a rank, and names through `crate::` only layers of a lower rank, never the crate root's re-exports. Inline unit tests may name any layer |
 | `inline_tests` | With `tests = "inline"`: a source file with behaviour ends with its `#[cfg(test)] mod tests { … }` |
 | `mirror` | With `tests = "mirror"`: `tests/unit/<path>.rs` tests `src/<path>.rs`, and every source file with behaviour has one |
@@ -54,7 +54,7 @@ layers = { "foundation/primitives" = 1, "protocol/economy" = 2 }
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `tests` | `"inline"` | Where unit tests live, `"inline"` or `"mirror"`, for every crate that does not set its own |
-| `ignore` | `[]` | Crates the rules leave alone, by path. `*` stands for one folder; `**` for any number of them, none included, so `frame/evm/**` covers `frame/evm` and every crate below it |
+| `ignore` | `[]` | Crates the rules leave alone, by path. `*` stands for one folder; `**` for any number of them, none included, so `frame/evm/**` covers `frame/evm` and every crate below it. The crate at the root is `.`, no folder deep: `.` and `**` match it, `*` does not |
 | `crates` | `{}` | The crates to check, by their path from the root (`"."` for a crate at the root). A crate listed here is checked even where `ignore` matches it |
 | `presets` | `{}` | Named entries that crates share through `preset` |
 
@@ -62,7 +62,7 @@ Each crate, and each preset, takes:
 
 | Field | Meaning |
 | --- | --- |
-| `layers` | The rank of each layer: a top module of `src/`, or `"group/layer"` where layers are grouped in folders. A layer left out is a violation, so a new one is ranked on purpose |
+| `layers` | The rank of each layer: a top module of `src/`, or `"group/layer"` where layers are grouped in folders (the group's own `mod.rs` is a barrel, not a layer). A layer left out is a violation, so a new one is ranked on purpose |
 | `tests` | This crate's own test style |
 | `untested` | Source paths, by prefix, that need no unit test |
 | `generated` | Paths, by prefix, that a tool writes: left out of every rule |

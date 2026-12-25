@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in the commit that sets that
 version in `Cargo.toml`: the release refuses a version with no section.
 
+## [Unreleased]
+
+### Fixed
+
+- `layers` reports an unranked top module written as a folder at its `mod.rs` too. Only a
+  folder that `layers` ranks something inside (`"foundation/primitives"`) has a barrel that
+  is exempt. Every file of an unranked folder is now reported under the folder's name.
+- `*` in `ignore` no longer matches the crate at the root (`.`), so `coverage` reports that
+  crate when it is not declared. `.` and `**` match it.
+- `barrels` lets a binary's `src/main.rs` hold an `async fn main`.
+- Raw strings on one line (`r"…"`, `r#"…"#`, and their `br` and `cr` forms) end where Rust
+  ends them: a quote inside `r#"…"#` no longer exposes the rest as code, nor does the
+  backslash of `r"\"` hide the code after it.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

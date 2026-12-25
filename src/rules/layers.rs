@@ -8,11 +8,11 @@
 //! root's re-exports, the consumers' door; nor `crate::foundation::X`, a group's
 //! barrel. `ranks` is the crate's `layers` in `arch.toml`; a layer missing from it
 //! is a violation. The crate root (`lib.rs`, `main.rs`) is not checked, nor a group's
-//! barrel (`foundation/mod.rs`). Groups (`crate::{a, b::C}`) are read across lines;
-//! `crate::` counts only where it starts a word, so `check_crate::run` is not a path
-//! from the root. The unit tests that end a file (`#[cfg(test)] mod tests { … }`) run
-//! in the assembled crate, so they may name any layer, `test_utils` included; still by
-//! the layer, never the crate root.
+//! barrel (`foundation/mod.rs`, when `ranks` holds a `foundation/…`). Groups
+//! (`crate::{a, b::C}`) are read across lines; `crate::` counts only where it starts a
+//! word, so `check_crate::run` is not a path from the root. The unit tests that end a
+//! file (`#[cfg(test)] mod tests { … }`) run in the assembled crate, so they may name
+//! any layer, `test_utils` included; still by the layer, never the crate root.
 
 use std::collections::BTreeMap;
 
@@ -31,9 +31,13 @@ pub fn layers(file: &RustFile, ranks: &BTreeMap<String, u8>) -> Vec<Violation> {
 		.split('/')
 		.map(|segment| segment.trim_end_matches(".rs"));
 	let first = segments.next().unwrap_or(path);
+	let is_group = rank_of(first).is_none()
+		&& ranks
+			.keys()
+			.any(|name| name.split('/').next() == Some(first));
 	let layer = match segments.next() {
-		Some("mod") if rank_of(first).is_none() => return Vec::new(),
-		Some(second) if rank_of(first).is_none() => format!("{first}/{second}"),
+		Some("mod") if is_group => return Vec::new(),
+		Some(second) if is_group => format!("{first}/{second}"),
 		_ => first.to_string(),
 	};
 	let layer = layer.as_str();
@@ -257,6 +261,16 @@ mod tests {
 	#[test]
 	fn flags_an_unranked_layer() {
 		assert_eq!(check("src/other.rs", "fn a() {}").len(), 1);
+	}
+
+	#[test]
+	fn flags_an_unranked_layer_written_as_a_folder() {
+		let expected = ["layer `other` is not ranked in arch.toml"];
+		for rel in ["src/other/mod.rs", "src/other/a.rs"] {
+			assert_eq!(check(rel, "mod a;"), expected, "{rel}");
+			assert_eq!(check_grouped(rel, "mod a;"), expected, "{rel}");
+		}
+		assert_eq!(check_grouped("src/bas/mod.rs", "mod a;").len(), 1);
 	}
 
 	const GROUPED: &[(&str, u8)] = &[

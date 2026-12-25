@@ -4,7 +4,7 @@
 //! `barrels`: a barrel (`lib.rs`, `main.rs`, `mod.rs`) declares modules and re-exports
 //! them, and holds no item: no `fn`, `struct`, `enum`, `impl`, `trait`, `type`, `const`,
 //! `static` or macro, public or not. A binary's `src/main.rs` may hold its `fn main`,
-//! the entry point the compiler asks for there.
+//! `async` or not: the entry point the compiler asks for there.
 
 use super::Violation;
 use crate::source::{code_only, RustFile};
@@ -27,6 +27,8 @@ const ITEMS: &[&str] = &[
 	"macro_rules!",
 ];
 
+const ENTRY_POINTS: &[&str] = &["fn main(", "async fn main("];
+
 pub fn barrels(file: &RustFile) -> Vec<Violation> {
 	if !file.is_barrel() {
 		return Vec::new();
@@ -37,7 +39,7 @@ pub fn barrels(file: &RustFile) -> Vec<Violation> {
 			let code = code_only(line);
 			let item = strip_visibility(code.trim_start());
 			ITEMS.iter().any(|start| item.starts_with(start))
-				&& !(entry_point && item.starts_with("fn main("))
+				&& !(entry_point && ENTRY_POINTS.iter().any(|start| item.starts_with(start)))
 		})
 		.map(|(number, _)| {
 			Violation::new(
@@ -83,6 +85,22 @@ mod tests {
 		assert_eq!(flagged("src/main.rs", "mod cli;\nfn main() {}"), 0);
 		assert_eq!(flagged("src/main.rs", "fn other() {}"), 1);
 		assert_eq!(flagged("tests/e2e/main.rs", "fn main() {}"), 1);
+	}
+
+	#[test]
+	fn a_binary_may_hold_an_async_main() {
+		let body = "mod cli;\n#[tokio::main]\nasync fn main() {}";
+		assert_eq!(flagged("src/main.rs", body), 0);
+		for rel in ["src/lib.rs", "src/x/mod.rs", "tests/e2e/main.rs"] {
+			assert_eq!(flagged(rel, body), 1, "{rel}");
+		}
+		for other in [
+			"async fn other() {}",
+			"async fn main_loop() {}",
+			"fn mainly() {}",
+		] {
+			assert_eq!(flagged("src/main.rs", other), 1, "{other}");
+		}
 	}
 
 	#[test]
