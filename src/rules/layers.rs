@@ -3,21 +3,23 @@
 
 //! `layers`: a source file of layer `L` (the first segment of its path under `src/`, or
 //! the first two when the layers are grouped in folders: `foundation/primitives`)
-//! names, through `crate::`, only layers ranked below `L` (or `L` itself), and always
-//! by the layer: `crate::digest::Digest`, never `crate::Digest`, which reads the crate
-//! root's re-exports, the consumers' door; nor `crate::foundation::X`, a group's
-//! barrel. `ranks` is the crate's `layers` in `arch.toml`; a layer missing from it
-//! is a violation. The crate root (`lib.rs`, `main.rs`) is not checked, nor a group's
-//! barrel (`foundation/mod.rs`, when `ranks` holds a `foundation/…`). Groups
-//! (`crate::{a, b::C}`) are read across lines; `crate::` counts only where it starts a
-//! word, so `check_crate::run` is not a path from the root. The unit tests that end a
-//! file (`#[cfg(test)] mod tests { … }`) run in the assembled crate, so they may name
-//! any layer, `test_utils` included; still by the layer, never the crate root.
+//! names only layers ranked below `L` (or `L` itself), and always by the layer:
+//! `crate::digest::Digest`, never `crate::Digest` nor `crate::*`, which read the crate
+//! root's re-exports, the consumers' door; nor `crate::foundation::X`, a group's barrel.
+//! A path through `super::` is read as the `crate::` one it stands for. `ranks` is the
+//! crate's `layers` in `arch.toml`; a layer missing from it is a violation. The crate root
+//! (`lib.rs`, `main.rs`) is not checked, nor a group's barrel (`foundation/mod.rs`, when
+//! `ranks` holds a `foundation/…`). A macro called at the root (`crate::ensure!`) passes:
+//! `#[macro_export]` puts it nowhere else. The file's unit tests (`#[cfg(test)] mod tests
+//! { … }`) run in the assembled crate, so they may name any layer, `test_utils` included;
+//! still by the layer, never the crate root.
+//!
+//! `module_of`: the module the file at `path`, under `src/`, holds.
 
 use std::collections::BTreeMap;
 
 use super::Violation;
-use crate::source::{tests_start, RustFile};
+use crate::source::{named_paths, tests_end, tests_start, RustFile};
 
 pub fn layers(file: &RustFile, ranks: &BTreeMap<String, u8>) -> Vec<Violation> {
 	let Some(path) = file.rel.strip_prefix("src/") else {
@@ -26,22 +28,20 @@ pub fn layers(file: &RustFile, ranks: &BTreeMap<String, u8>) -> Vec<Violation> {
 	if path == "lib.rs" || path == "main.rs" {
 		return Vec::new();
 	}
-	let rank_of = |name: &str| ranks.get(name).copied();
-	let mut segments = path
-		.split('/')
-		.map(|segment| segment.trim_end_matches(".rs"));
-	let first = segments.next().unwrap_or(path);
-	let is_group = rank_of(first).is_none()
-		&& ranks
-			.keys()
-			.any(|name| name.split('/').next() == Some(first));
-	let layer = match segments.next() {
-		Some("mod") if is_group => return Vec::new(),
-		Some(second) if is_group => format!("{first}/{second}"),
-		_ => first.to_string(),
+	let is_group = |name: &str| {
+		!ranks.contains_key(name) && ranks.keys().any(|key| key.split('/').next() == Some(name))
 	};
-	let layer = layer.as_str();
-	let Some(own) = rank_of(layer) else {
+	let layer_of = |module: &[String]| match module {
+		[first, second, ..] if is_group(first) => format!("{first}/{second}"),
+		[first, ..] => first.clone(),
+		[] => String::new(),
+	};
+	let module = module_of(path);
+	if path.ends_with("/mod.rs") && module.len() == 1 && is_group(&module[0]) {
+		return Vec::new();
+	}
+	let layer = layer_of(&module);
+	let Some(own) = ranks.get(&layer).copied() else {
 		return vec![Violation::new(
 			&file.rel,
 			0,
@@ -49,146 +49,52 @@ pub fn layers(file: &RustFile, ranks: &BTreeMap<String, u8>) -> Vec<Violation> {
 			format!("layer `{layer}` is not ranked in arch.toml"),
 		)];
 	};
-	let body = file.code();
-	let text: String = body
-		.iter()
-		.map(|(_, code)| code.as_str())
-		.collect::<Vec<_>>()
-		.join("\n");
-	let line_of = |offset: usize| {
-		let newlines = text[..offset].matches('\n').count();
-		body.get(newlines).map(|(number, _)| *number).unwrap_or(0)
-	};
-	let tests_from = tests_start(&body).map_or(text.len(), |index| {
-		body[..index].iter().map(|(_, code)| code.len() + 1).sum()
-	});
-	let mut found = Vec::new();
-	for (offset, _) in text.match_indices("crate::") {
-		let starts_a_word = text[..offset]
-			.chars()
-			.next_back()
-			.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-		if !starts_a_word {
-			continue;
+	let code = file.code();
+	let start = tests_start(&code).unwrap_or(code.len());
+	let end = tests_end(&code, start);
+	let mut named: Vec<(usize, String, bool)> = Vec::new();
+	for (part, in_tests) in [
+		(&code[..start], false),
+		(&code[start..end], true),
+		(&code[end..], false),
+	] {
+		for (line, target) in named_paths(part, &module) {
+			let root_macro = target.len() == 1 && target[0].ends_with('!');
+			let name = (line, layer_of(&target), in_tests);
+			if !target.is_empty() && !root_macro && !named.contains(&name) {
+				named.push(name);
+			}
 		}
-		let start = offset + "crate::".len();
-		let mut names: Vec<String> = targets(&text[start..])
-			.into_iter()
-			.map(|(first, second)| match second {
-				Some(second) if rank_of(&first).is_none() => format!("{first}/{second}"),
-				_ => first,
-			})
-			.collect();
-		names.dedup();
-		for name in names {
-			let line = line_of(offset);
-			if name.starts_with(|c: char| c.is_uppercase()) {
-				found.push(Violation::new(
-					&file.rel,
-					line,
-					"layers",
-					format!("`crate::{name}` reads the crate root: import it from its layer"),
-				));
-				continue;
-			}
-			if name == layer || offset >= tests_from {
-				continue;
-			}
-			match rank_of(&name) {
-				None => found.push(Violation::new(
-					&file.rel,
-					line,
-					"layers",
-					format!("`crate::{name}` is not a layer: import it from its layer"),
-				)),
-				Some(rank) if rank >= own => found.push(Violation::new(
-					&file.rel,
-					line,
-					"layers",
-					format!(
+	}
+	named
+		.into_iter()
+		.filter_map(|(line, name, in_tests)| {
+			let written = name.replace('/', "::");
+			let message = if name.starts_with(|c: char| c.is_uppercase() || c == '*') {
+				format!("`crate::{written}` reads the crate root: import it from its layer")
+			} else if name == layer || in_tests {
+				return None;
+			} else {
+				match ranks.get(&name) {
+					None => format!("`crate::{written}` is not a layer: import it from its layer"),
+					Some(rank) if *rank >= own => format!(
 						"layer `{layer}` (rank {own}) imports `{name}` (rank {rank}): only lower layers"
 					),
-				)),
-				Some(_) => {}
-			}
-		}
-	}
-	found
-}
-
-fn targets(after: &str) -> Vec<(String, Option<String>)> {
-	match group_body(after) {
-		Some(group) => split_top_level(group)
-			.into_iter()
-			.flat_map(|part| first_two(part.trim()))
-			.collect(),
-		None => first_two(after),
-	}
-}
-
-fn first_two(path: &str) -> Vec<(String, Option<String>)> {
-	let Some(first) = first_segment(path) else {
-		return Vec::new();
-	};
-	let Some(rest) = path[first.len()..].trim_start().strip_prefix("::") else {
-		return vec![(first, None)];
-	};
-	let rest = rest.trim_start();
-	let seconds: Vec<String> = match group_body(rest) {
-		Some(group) => split_top_level(group)
-			.into_iter()
-			.filter_map(|part| first_segment(part.trim()))
-			.collect(),
-		None => first_segment(rest).into_iter().collect(),
-	};
-	if seconds.is_empty() {
-		return vec![(first, None)];
-	}
-	seconds
-		.into_iter()
-		.map(|second| (first.clone(), Some(second)))
+					Some(_) => return None,
+				}
+			};
+			Some(Violation::new(&file.rel, line, "layers", message))
+		})
 		.collect()
 }
 
-fn group_body(after: &str) -> Option<&str> {
-	let group = after.strip_prefix('{')?;
-	let mut depth = 0usize;
-	for (i, c) in group.char_indices() {
-		match c {
-			'{' => depth += 1,
-			'}' if depth == 0 => return Some(&group[..i]),
-			'}' => depth -= 1,
-			_ => {}
-		}
-	}
-	Some(group)
-}
-
-fn split_top_level(group: &str) -> Vec<&str> {
-	let mut parts = Vec::new();
-	let mut depth = 0usize;
-	let mut start = 0;
-	for (i, c) in group.char_indices() {
-		match c {
-			'{' => depth += 1,
-			'}' => depth = depth.saturating_sub(1),
-			',' if depth == 0 => {
-				parts.push(&group[start..i]);
-				start = i + 1;
-			}
-			_ => {}
-		}
-	}
-	parts.push(&group[start..]);
-	parts
-}
-
-fn first_segment(path: &str) -> Option<String> {
-	let name: String = path
-		.chars()
-		.take_while(|c| c.is_alphanumeric() || *c == '_')
-		.collect();
-	(!name.is_empty() && name != "self").then_some(name)
+fn module_of(path: &str) -> Vec<String> {
+	let path = path.trim_end_matches(".rs");
+	path.strip_suffix("/mod")
+		.unwrap_or(path)
+		.split('/')
+		.map(ToString::to_string)
+		.collect()
 }
 
 #[cfg(test)]
@@ -239,6 +145,62 @@ mod tests {
 		let found = check("src/mid/a.rs", body);
 		assert_eq!(found.len(), 1);
 		assert!(found[0].contains("crate root"));
+	}
+
+	#[test]
+	fn reads_super_as_the_crate_path_it_stands_for() {
+		for (rel, body, found) in [
+			("src/mid.rs", "use super::high::x;", 1),
+			("src/mid.rs", "use super::low::x;", 0),
+			("src/mid.rs", "use super::Thing;", 1),
+			("src/mid/mod.rs", "use super::high::x;", 1),
+			("src/mid/a.rs", "use super::b::X;", 0),
+			("src/mid/a.rs", "use super::super::high::x;", 1),
+			("src/mid/a.rs", "mod c {\n\tuse super::super::high;\n}", 0),
+		] {
+			assert_eq!(check(rel, body).len(), found, "{rel}: {body}");
+		}
+		let found = check_grouped("src/base/low.rs", "use super::mid::x;");
+		assert_eq!(found.len(), 1);
+		assert!(found[0].contains("`base/mid`"));
+	}
+
+	#[test]
+	fn the_unit_tests_reach_their_file_through_super() {
+		let body = "#[cfg(test)]\nmod tests {\n\tuse super::*;\n\tuse super::super::high::x;\n}";
+		assert!(check("src/mid.rs", body).is_empty());
+		let root = "#[cfg(test)]\nmod tests {\n\tuse super::super::Thing;\n}";
+		assert_eq!(check("src/mid.rs", root).len(), 1);
+	}
+
+	#[test]
+	fn code_after_the_unit_tests_is_checked() {
+		let body = "#[cfg(test)]\nmod tests {\n}\nuse crate::high::x;";
+		assert_eq!(check("src/mid/a.rs", body).len(), 1);
+	}
+
+	#[test]
+	fn a_glob_of_the_root_reads_it_and_an_exported_macro_does_not() {
+		let found = check("src/mid/a.rs", "use crate::*;");
+		assert_eq!(found.len(), 1);
+		assert!(found[0].contains("crate root"));
+		assert!(check("src/mid/a.rs", "fn a() { crate::ensure!(b); }").is_empty());
+	}
+
+	#[test]
+	fn names_an_unranked_target_as_it_is_written() {
+		let found = check("src/mid/a.rs", "use crate::other::Thing;");
+		assert!(
+			found[0].contains("`crate::other` is not a layer"),
+			"{}",
+			found[0]
+		);
+	}
+
+	#[test]
+	fn reads_a_raw_name_without_its_prefix() {
+		let ranks = [("type", 1), ("high", 2)];
+		assert!(messages("src/high.rs", "use crate::r#type::X;", &ranks).is_empty());
 	}
 
 	#[test]

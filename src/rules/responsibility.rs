@@ -4,30 +4,22 @@
 //! `responsibility`: a source file holds at most one public item: one `fn`, or one type
 //! (`struct`, `enum`, `union`, `trait`) with its `impl`s. Public constants and type aliases
 //! do not count: a table of constants, or of aliases, that describe one thing together is
-//! one responsibility. Items are counted at the top level only; barrels are left to
-//! `barrels`.
+//! one responsibility. Public is any `pub`, `pub(super)` included. Items are counted at the
+//! top level only; barrels are left to `barrels`.
 
 use super::Violation;
-use crate::source::RustFile;
+use crate::source::{item_of, RustFile};
 
-const ITEMS: &[&str] = &[
-	"fn ",
-	"async fn ",
-	"const fn ",
-	"unsafe fn ",
-	"struct ",
-	"enum ",
-	"union ",
-	"trait ",
-];
+const KINDS: &[&str] = &["fn", "struct", "enum", "union", "trait"];
 
 pub fn responsibility(file: &RustFile) -> Vec<Violation> {
 	if file.is_barrel() {
 		return Vec::new();
 	}
 	let items: Vec<(usize, String)> = file
-		.body()
-		.filter_map(|(number, line)| public_item(line).map(|name| (number, name)))
+		.code()
+		.iter()
+		.filter_map(|(number, code)| public_item(code).map(|name| (*number, name)))
 		.collect();
 	if items.len() <= 1 {
 		return Vec::new();
@@ -45,16 +37,9 @@ pub fn responsibility(file: &RustFile) -> Vec<Violation> {
 	)]
 }
 
-fn public_item(line: &str) -> Option<String> {
-	let rest = ["pub(crate) ", "pub "]
-		.iter()
-		.find_map(|prefix| line.strip_prefix(prefix))?;
-	let after = ITEMS.iter().find_map(|kind| rest.strip_prefix(kind))?;
-	let name: String = after
-		.chars()
-		.take_while(|c| c.is_alphanumeric() || *c == '_')
-		.collect();
-	Some(name)
+fn public_item(code: &str) -> Option<String> {
+	let (public, kind, name) = item_of(code)?;
+	(public && KINDS.contains(&kind)).then(|| name.to_string())
 }
 
 #[cfg(test)]
@@ -102,6 +87,11 @@ mod tests {
 			"pub trait T {}",
 			"pub union U { a: u8 }",
 			"pub const fn f() {}",
+			"pub(super) fn f() {}",
+			"pub unsafe trait T {}",
+			"pub extern \"C\" fn f() {}",
+			"pub async unsafe fn f() {}",
+			"pub const unsafe fn f() {}",
 		] {
 			assert_eq!(
 				check(&format!("pub fn a() {{}}\n{second}")).len(),

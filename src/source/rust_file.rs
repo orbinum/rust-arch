@@ -8,7 +8,7 @@
 //!
 //! `load`: reads `path`, a file inside `crate_dir`; an error names it.
 //!
-//! `from_source`: a file from text, for the rules' own tests.
+//! `from_source`: a file from text, without the byte order mark it may open with.
 //!
 //! `preamble_len`: how many lines the license preamble spans: a leading block of `//`
 //! lines that opens with a `Copyright` line, and the blank lines after it. Code taken
@@ -50,6 +50,8 @@ impl RustFile {
 		Self {
 			rel: rel.to_string(),
 			lines: text
+				.strip_prefix('\u{feff}')
+				.unwrap_or(text)
 				.lines()
 				.map(|line| line.trim_end_matches('\r').to_string())
 				.collect(),
@@ -138,6 +140,11 @@ mod tests {
 	#[test]
 	fn carriage_returns_are_dropped() {
 		assert_eq!(file("a\r\nb").lines, ["a", "b"]);
+	}
+
+	#[test]
+	fn a_byte_order_mark_is_dropped() {
+		assert_eq!(file(&format!("\u{feff}{SL}! h")).header_len(), 1);
 	}
 
 	#[test]

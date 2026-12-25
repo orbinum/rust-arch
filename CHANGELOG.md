@@ -21,6 +21,22 @@ version in `Cargo.toml`: the release refuses a version with no section.
 - Raw strings on one line (`r"…"`, `r#"…"#`, and their `br` and `cr` forms) end where Rust
   ends them: a quote inside `r#"…"#` no longer exposes the rest as code, nor does the
   backslash of `r"\"` hide the code after it.
+- `layers` reads paths through `super::` as the `crate::` ones they stand for, and reports
+  `crate::*`: both reached any layer unseen. A macro called at the root (`crate::ensure!`)
+  passes, `crate::r#type` names the layer `type`, and an unranked target is named as it is
+  written (`crate::other`, not `crate::other/Thing`).
+- Code after `mod tests { … }` answers to `layers`, and `inline_tests` reports it. An
+  attribute between `#[cfg(test)]` and `mod tests {` no longer hides the tests.
+- `responsibility` and `barrels` read an item past any visibility and qualifiers:
+  `pub(super)`, `pub(in …)`, `unsafe trait`, `extern "C" fn`, `const unsafe fn`. An `extern`
+  block in a barrel is an item too.
+- `forbid_unsafe` asks for the attribute in `src/main.rs` as well when the crate also has a
+  `src/lib.rs`, and finds `unsafe_code` among other lints.
+- `mirror` accepts the unit test of a `generated` source.
+- An `untested` or `generated` prefix that is empty, or no plain path inside the crate, is
+  refused: an empty one left the whole crate out of the rules.
+- A file may open with a byte order mark.
+- A link to a folder that holds it is no longer followed round and round.
 
 ## [0.1.0] - 2026-12-24
 

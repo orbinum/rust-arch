@@ -11,13 +11,13 @@ counterpart is [`@orbinum/arch`](https://github.com/orbinum/ts-arch).
 | --- | --- |
 | `header` | A file opens with its `//!` header, on its first line or right after its license notice (a block of `//` lines that starts with a `Copyright` line) |
 | `comments` | That header is the file's only comment: no `///`, `//` or `/* */` below it |
-| `responsibility` | A source file holds at most one public item: a function, or a type with its `impl`s. Constants and type aliases do not count |
+| `responsibility` | A source file holds at most one public item: a function, or a type with its `impl`s. Any `pub` counts, `pub(super)` included; constants and type aliases do not |
 | `barrels` | `lib.rs`, `main.rs` and `mod.rs` only declare modules and re-export them. A binary's `src/main.rs` may hold its `fn main`, `async` or not |
-| `layers` | Each top module of `src/` is a layer with a rank, and names through `crate::` only layers of a lower rank, never the crate root's re-exports. Inline unit tests may name any layer |
-| `inline_tests` | With `tests = "inline"`: a source file with behaviour ends with its `#[cfg(test)] mod tests { … }` |
+| `layers` | Each top module of `src/` is a layer with a rank, and names, through `crate::` or `super::`, only layers of a lower rank, never the crate root's re-exports (`crate::*` included; a macro called as `crate::name!` passes). Inline unit tests may name any layer |
+| `inline_tests` | With `tests = "inline"`: a source file with behaviour ends with its `#[cfg(test)] mod tests { … }`, and no code follows it |
 | `mirror` | With `tests = "mirror"`: `tests/unit/<path>.rs` tests `src/<path>.rs`, and every source file with behaviour has one |
 | `test_layout` | `tests/` holds `e2e/` (one binary, `main.rs`) and `support/`; with `mirror`, `unit/` too, and both binaries exist. No loose test file |
-| `forbid_unsafe` | The crate root carries `#![forbid(unsafe_code)]` |
+| `forbid_unsafe` | Each crate root, `src/lib.rs` and `src/main.rs`, carries `#![forbid(unsafe_code)]`, alone or among other lints |
 | `coverage` | Every crate of the repository is in `crates` or in `ignore`, and every entry of the config names a crate |
 
 `header`, `comments` and `barrels` read `src/`, `tests/` and `examples/`; the
@@ -65,8 +65,8 @@ Each crate, and each preset, takes:
 | `layers` | The rank of each layer: a top module of `src/`, or `"group/layer"` where layers are grouped in folders (the group's own `mod.rs` is a barrel, not a layer). A layer left out is a violation, so a new one is ranked on purpose |
 | `tests` | This crate's own test style |
 | `untested` | Source paths, by prefix, that need no unit test |
-| `generated` | Paths, by prefix, that a tool writes: left out of every rule |
-| `allow-unsafe` | `true` when the crate root need not forbid `unsafe` |
+| `generated` | Paths, by prefix, that a tool writes: left out of every rule, though a unit test may mirror one |
+| `allow-unsafe` | `true` when the crate roots need not forbid `unsafe` |
 
 A crate's `layers` are joined to its preset's, its own rank winning; its
 `untested` and `generated` are added to the preset's; `tests` and

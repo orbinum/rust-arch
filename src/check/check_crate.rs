@@ -4,9 +4,10 @@
 //! `check_crate`: the violations of the crate at `root/name`, as `config` describes it:
 //! `header`, `comments` and `barrels` over its sources, tests and examples; `responsibility`
 //! and `layers` over its sources; `inline_tests` or `mirror`, as its test style asks;
-//! `forbid_unsafe` on its root (`lib.rs`, else `main.rs`) unless it allows `unsafe`;
-//! `test_layout` over its tests. Paths it marks `generated` are skipped. Each violation names
-//! its file from the repository's root; a file that cannot be read is an error.
+//! `forbid_unsafe` on its roots (`lib.rs` and `main.rs`) unless it allows `unsafe`;
+//! `test_layout` over its tests. Paths it marks `generated` are left out of every rule, but a
+//! unit test may mirror one. Each violation names its file from the repository's root; a
+//! file that cannot be read is an error.
 
 use std::{io, path::Path};
 
@@ -21,23 +22,22 @@ use crate::{
 
 pub fn check_crate(root: &Path, name: &str, config: &CrateConfig) -> io::Result<Vec<Violation>> {
 	let crate_dir = root.join(name);
-	let load = |folder: &str| -> io::Result<Vec<RustFile>> {
-		let mut files = Vec::new();
-		for path in rust_files(&crate_dir.join(folder))? {
-			let file = RustFile::load(&crate_dir, &path)?;
-			if !config
-				.generated
-				.iter()
-				.any(|prefix| file.rel.starts_with(prefix))
-			{
-				files.push(file);
-			}
-		}
-		Ok(files)
+	let is_generated = |rel: &str| {
+		config
+			.generated
+			.iter()
+			.any(|prefix| rel.starts_with(prefix))
 	};
-	let src = load("src")?;
-	let tests = load("tests")?;
-	let examples = load("examples")?;
+	let load = |folder: &str| -> io::Result<(Vec<RustFile>, Vec<RustFile>)> {
+		let files: Vec<RustFile> = rust_files(&crate_dir.join(folder))?
+			.iter()
+			.map(|path| RustFile::load(&crate_dir, path))
+			.collect::<io::Result<_>>()?;
+		Ok(files.into_iter().partition(|file| !is_generated(&file.rel)))
+	};
+	let (src, generated_src) = load("src")?;
+	let (tests, generated_tests) = load("tests")?;
+	let (examples, _) = load("examples")?;
 
 	let mut found = Vec::new();
 	for file in src.iter().chain(&tests).chain(&examples) {
@@ -55,13 +55,18 @@ pub fn check_crate(root: &Path, name: &str, config: &CrateConfig) -> io::Result<
 				found.extend(inline_tests(file, &config.untested));
 			}
 		}
-		TestStyle::Mirror => found.extend(mirror(&src, &tests, &config.untested)),
+		TestStyle::Mirror => {
+			let all_src = [src.clone(), generated_src].concat();
+			let all_tests = [tests.clone(), generated_tests].concat();
+			let mirrored = mirror(&all_src, &all_tests, &config.untested);
+			found.extend(mirrored.into_iter().filter(|v| !is_generated(&v.file)));
+		}
 	}
 	if !config.allow_unsafe {
-		let root_file = ["src/lib.rs", "src/main.rs"]
+		for root_file in src
 			.iter()
-			.find_map(|rel| src.iter().find(|file| file.rel == *rel));
-		if let Some(root_file) = root_file {
+			.filter(|file| ["src/lib.rs", "src/main.rs"].contains(&file.rel.as_str()))
+		{
 			found.extend(forbid_unsafe(root_file));
 		}
 	}
@@ -184,6 +189,31 @@ mod tests {
 		assert_eq!(
 			rules("crate-no-exceptions", &files, &config("")),
 			["forbid_unsafe", "header", "inline_tests", "layers"]
+		);
+	}
+
+	#[test]
+	fn a_unit_test_may_mirror_a_generated_source() {
+		let mut files = clean();
+		for path in [
+			"k/tests/unit/main.rs",
+			"k/tests/unit/check/limit.rs",
+			"k/tests/unit/weights.rs",
+		] {
+			files.push((path, format!("{SL}! t")));
+		}
+		files.push(("k/src/weights.rs", "fn a() {}".to_string()));
+		let more = "tests = \"mirror\"\ngenerated = [\"src/weights.rs\"]";
+		assert!(rules("crate-mirror-generated", &files, &config(more)).is_empty());
+	}
+
+	#[test]
+	fn both_roots_forbid_unsafe() {
+		let mut files = clean();
+		files.push(("k/src/main.rs", format!("{SL}! m\nfn main() {{}}")));
+		assert_eq!(
+			violations("crate-two-roots", &files, &config("")),
+			[("k/src/main.rs".to_string(), "forbid_unsafe")]
 		);
 	}
 

@@ -3,60 +3,33 @@
 
 //! `barrels`: a barrel (`lib.rs`, `main.rs`, `mod.rs`) declares modules and re-exports
 //! them, and holds no item: no `fn`, `struct`, `enum`, `impl`, `trait`, `type`, `const`,
-//! `static` or macro, public or not. A binary's `src/main.rs` may hold its `fn main`,
-//! `async` or not: the entry point the compiler asks for there.
+//! `static`, `extern` block or macro, public or not, whatever its qualifiers. A binary's
+//! `src/main.rs` may hold its `fn main`, `async` or not: the entry point the compiler asks
+//! for there.
 
 use super::Violation;
-use crate::source::{code_only, RustFile};
-
-const ITEMS: &[&str] = &[
-	"fn ",
-	"async fn ",
-	"const fn ",
-	"unsafe fn ",
-	"struct ",
-	"enum ",
-	"union ",
-	"impl ",
-	"impl<",
-	"unsafe impl",
-	"trait ",
-	"type ",
-	"const ",
-	"static ",
-	"macro_rules!",
-];
-
-const ENTRY_POINTS: &[&str] = &["fn main(", "async fn main("];
+use crate::source::{item_of, RustFile};
 
 pub fn barrels(file: &RustFile) -> Vec<Violation> {
 	if !file.is_barrel() {
 		return Vec::new();
 	}
 	let entry_point = file.rel == "src/main.rs";
-	file.body()
-		.filter(|(_, line)| {
-			let code = code_only(line);
-			let item = strip_visibility(code.trim_start());
-			ITEMS.iter().any(|start| item.starts_with(start))
-				&& !(entry_point && ENTRY_POINTS.iter().any(|start| item.starts_with(start)))
+	file.code()
+		.iter()
+		.filter(|(_, code)| {
+			item_of(code.trim_start())
+				.is_some_and(|(_, kind, name)| !(entry_point && kind == "fn" && name == "main"))
 		})
 		.map(|(number, _)| {
 			Violation::new(
 				&file.rel,
-				number,
+				*number,
 				"barrels",
 				"a barrel holds an item: move it to a file of its own",
 			)
 		})
 		.collect()
-}
-
-fn strip_visibility(code: &str) -> &str {
-	["pub(crate) ", "pub(super) ", "pub "]
-		.iter()
-		.find_map(|prefix| code.strip_prefix(prefix))
-		.unwrap_or(code)
 }
 
 #[cfg(test)]
@@ -78,6 +51,19 @@ mod tests {
 	fn flags_every_item_in_a_barrel() {
 		let body = "fn a() {}\npub struct B;\nimpl B {}\npub(crate) const C: u8 = 1;\nmacro_rules! d { () => {} }";
 		assert_eq!(flagged("src/x/mod.rs", body), 5);
+	}
+
+	#[test]
+	fn flags_an_item_whatever_its_qualifiers() {
+		for item in [
+			"extern \"C\" fn a() {}",
+			"pub unsafe trait A {}",
+			"pub(in crate::x) fn a() {}",
+			"extern \"C\" {",
+		] {
+			assert_eq!(flagged("src/lib.rs", item), 1, "{item}");
+		}
+		assert_eq!(flagged("src/lib.rs", "extern crate alloc;"), 0);
 	}
 
 	#[test]

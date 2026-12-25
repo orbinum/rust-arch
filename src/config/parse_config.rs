@@ -3,8 +3,9 @@
 
 //! `parse_config`: an `ArchConfig` from the text of `arch.toml`, or why it is refused: an
 //! unknown field, a value of another type, a preset no table defines, a path that is not
-//! the plain form (`frame/evm`: no `./`, no `\`, no `/` at its ends), or a wildcard that is
-//! only part of a folder's name.
+//! the plain form (`frame/evm`: no `./`, no `\`, no `/` at its ends), a wildcard that is
+//! only part of a folder's name, or an `untested` or `generated` prefix that is not such a
+//! path (one `/` may end it): an empty one would leave out the whole crate.
 //!
 //! `File`, `Entry`: the file as written. `tests` at the top is every crate's default.
 //!
@@ -58,6 +59,20 @@ pub fn parse_config(text: &str) -> Result<ArchConfig, String> {
 			));
 		}
 	}
+	for (table, entries) in [("presets", &file.presets), ("crates", &file.crates)] {
+		for (name, entry) in entries {
+			for (field, prefixes) in [
+				("untested", &entry.untested),
+				("generated", &entry.generated),
+			] {
+				if let Some(prefix) = prefixes.iter().find(|prefix| !is_prefix(prefix)) {
+					return Err(format!(
+						"{table}.\"{name}\": {field}: `{prefix}` is not a path inside the crate like `src/mock/`"
+					));
+				}
+			}
+		}
+	}
 	let mut crates = BTreeMap::new();
 	for (path, entry) in file.crates {
 		check_path(&path).map_err(|why| format!("crates: `{path}` {why}"))?;
@@ -95,6 +110,11 @@ fn resolve(
 		generated: [preset.generated.clone(), entry.generated].concat(),
 		allow_unsafe: entry.allow_unsafe.or(preset.allow_unsafe).unwrap_or(false),
 	})
+}
+
+fn is_prefix(prefix: &str) -> bool {
+	let path = prefix.strip_suffix('/').unwrap_or(prefix);
+	path != "." && check_path(path).is_ok()
 }
 
 fn check_path(path: &str) -> Result<(), &'static str> {
@@ -162,6 +182,12 @@ mod tests {
 			("[presets.a]\npreset = \"b\"", "takes no preset"),
 			("[crates.\"a/*\"]", "is a pattern"),
 			("[crates.\"a/\"]", "is not a path"),
+			("[crates.a]\ngenerated = [\"\"]", "not a path inside"),
+			(
+				"[crates.a]\nuntested = [\"src\\\\a.rs\"]",
+				"not a path inside",
+			),
+			("[presets.a]\ngenerated = [\"./src\"]", "not a path inside"),
 			("ignore = [\"./a\"]", "is not a path"),
 			("ignore = [\"a/fp-*\"]", "whole one"),
 		] {
