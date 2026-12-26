@@ -107,16 +107,28 @@ bash scripts/check.sh    # format, Clippy, tests, and the rules over this reposi
 
 ## Releasing
 
-A release is a version bump merged to `main`:
+A release is a version bump merged to `main`, then tagged:
 
 1. Set `version` in `Cargo.toml`, and rename `## [Unreleased]` in `CHANGELOG.md`
    to `## [X.Y.Z] - YYYY-MM-DD` in the same commit.
-2. Merge to `main`. When CI passes there, `release.yml` checks that the version
-   is not on crates.io yet and has its CHANGELOG section, tags `vX.Y.Z`, creates
-   the GitHub release from that section, and publishes to crates.io.
+2. Merge to `main`.
+3. When CI passes on `main`, a maintainer tags that commit:
 
-Publishing needs the `CARGO_REGISTRY_TOKEN` secret in this repository. A version
-already on crates.io releases nothing, so a merge without a bump is safe.
+   ```sh
+   git checkout main && git pull
+   git tag -s vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+The tag starts `release.yml`. It checks that the tag is the version in `Cargo.toml`, is on
+`main`, passed CI there and has its CHANGELOG section; then it creates the GitHub
+release from that section and publishes to crates.io.
+
+Only maintainers can create tags, and a `v*` tag can never be moved or deleted: one
+pushed by mistake is left behind, and the next release takes a new version. If it was
+pushed before CI passed, use "Re-run all jobs" once CI is green.
+
+Publishing needs the `CARGO_REGISTRY_TOKEN` secret in this repository.
 
 ## Layout
 

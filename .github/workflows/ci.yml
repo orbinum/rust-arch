@@ -1,7 +1,7 @@
 name: CI
 
 # A pull request runs on its own event; a push runs only on main (after the merge).
-# A pass on a push to main starts release.yml on the same commit.
+# release.yml only takes a tag on a main commit whose run here passed.
 on:
   push:
     branches: [main]

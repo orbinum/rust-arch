@@ -1,36 +1,47 @@
+# Release: one `vX.Y.Z` tag per release, pushed by a maintainer on a commit of main whose CI
+# passed. Pushing it publishes the GitHub release and the crate on crates.io.
+#
+# A `v*` tag is never moved or deleted (the `release-tags` ruleset): one pushed by mistake is
+# left behind, and the next release takes a new version. If the tag was pushed before CI
+# passed, "Re-run all jobs" once it is green; after any other failure, "Re-run failed jobs". A
+# release in flight is never cancelled: a run killed halfway leaves it half published.
+#
+# Jobs, in order:
+# - `verify` (Verify the tag):
+#   - Tag matches the version: read from Cargo.toml at the tag.
+#   - Tag on main: a release is a commit of main. The other jobs use this commit, not the tag.
+#   - CI passed on this commit: merge, wait for green, then tag.
+#   - CHANGELOG section for this version: it becomes the release notes.
+#   - Check release state: crates.io is the record of what shipped, and a version there is not
+#     published again. Its index answers 404 for a crate never published; any other failure
+#     stops the release.
+# - `publish` (Release and Publish):
+#   - Install the pinned toolchain: no build cache, as one any branch's run can write must not
+#     feed what is published.
+#   - Package: what would be published builds, before anything is released.
+#   - Create release notes: outside the checkout, as `cargo publish` refuses a tree with files
+#     git does not know.
+#   - Create GitHub Release: a re-run updates it.
+#   - Publish to crates.io: last, as a published version can never be replaced, while a release
+#     without it can be retried.
+
 name: Release
 
-# A release is a version bump that passed CI: it starts when CI passes on a push to
-# main, on the commit CI tested (or by hand on main, only if CI passed on that
-# commit). A version already on crates.io does nothing.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  workflow_dispatch:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
 
-# Never cancel a release in flight: a run killed between the tag and the publish
-# leaves a tag with no crate behind it.
 concurrency:
   group: release
   cancel-in-progress: false
 
-# The commit to release: the one CI tested, not main's tip.
-env:
-  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-
 jobs:
   verify:
-    name: Verify version
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push'))
+    name: Verify the tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -38,43 +49,62 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
-      should_release: ${{ steps.check.outputs.published == 'false' }}
-      tag_exists: ${{ steps.check.outputs.tag_exists }}
+      sha: ${{ steps.main.outputs.sha }}
+      published: ${{ steps.check.outputs.published }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ env.SHA }}
           fetch-depth: 0
-          fetch-tags: true
 
-      - name: Extract version from Cargo.toml
+      - name: Tag matches the version
         id: version
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          if [ -z "$VERSION" ]; then
-            echo "::error::Cargo.toml declares no version."
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml declares '$VERSION' there. Bump the version before tagging."
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "📦 Version: $VERSION"
+          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
-      # crates.io decides whether to release (it is the record of what shipped); the tag
-      # only decides whether tagging runs, so a retry gets past what succeeded. Its index
-      # answers 404 for a crate never published; any other failure stops the release.
+      - name: Tag on main
+        id: main
+        run: |
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main. Release a new version, tagged on a commit of main."
+            exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.main.outputs.sha }}
+        run: |
+          PASSED=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --branch main \
+            --event push --status success --json databaseId --jq 'length')
+          if [ "$PASSED" -eq 0 ]; then
+            echo "::error::CI has not passed on main for $SHA. Re-run all jobs here once it is green."
+            exit 1
+          fi
+
+      - name: CHANGELOG section for this version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! grep -qF "## [$VERSION]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' section at this tag. Release a new version that has one."
+            exit 1
+          fi
+
       - name: Check release state
         id: check
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
-          fi
           STATUS=$(curl -sS -o index.txt -w '%{http_code}' https://index.crates.io/or/bi/orbinum-arch)
           if [ "$STATUS" != "200" ] && [ "$STATUS" != "404" ]; then
             echo "::error::crates.io's index answered $STATUS."
@@ -88,33 +118,10 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Require CI to have passed on this commit
-        if: github.event_name == 'workflow_dispatch' && steps.check.outputs.published == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          PASSED=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --branch main \
-            --event push --status success --json databaseId --jq 'length')
-          if [ "$PASSED" -eq 0 ]; then
-            echo "::error::CI has not passed on $SHA. Re-run it: the release follows when it passes."
-            exit 1
-          fi
-
-      # The CHANGELOG section is the release notes.
-      - name: Require a CHANGELOG entry for this version
-        if: steps.check.outputs.published == 'false'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if ! grep -qF "## [$VERSION]" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no '## [$VERSION]' section. Rename '## [Unreleased]' to '## [$VERSION] - $(date +%F)' before releasing."
-            exit 1
-          fi
-
   publish:
-    name: Tag, Release and Publish
+    name: Release and Publish
     needs: verify
-    if: needs.verify.outputs.should_release == 'true'
+    if: needs.verify.outputs.published == 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -126,19 +133,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ env.SHA }}
-          fetch-depth: 0
-          fetch-tags: true
+          ref: ${{ needs.verify.outputs.sha }}
 
-      # No build cache: one any branch's run can write must not feed what is published.
       - name: Install the pinned toolchain
         run: rustup toolchain install && rustup show active-toolchain
 
-      # What would be published builds, before anything is tagged.
       - name: Package
         run: cargo package --locked
 
-      # Outside the checkout: `cargo publish` refuses a tree with files git does not know.
       - name: Create release notes
         run: |
           NOTES="$RUNNER_TEMP/release_notes.md"
@@ -157,30 +159,15 @@ jobs:
             echo '```'
           } >> "$NOTES"
 
-      - name: Create and push tag
-        if: needs.verify.outputs.tag_exists == 'false'
-        run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "ℹ️  Tag $TAG is already on the remote — leaving it as is."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Release $TAG" "$SHA"
-          git push origin "$TAG"
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
-          target_commitish: ${{ env.SHA }}
           name: Release ${{ needs.verify.outputs.tag }}
           body_path: ${{ runner.temp }}/release_notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Last: a failed publish leaves a tag and a release that can be retried; a
-      # published version can never be replaced.
       - name: Publish to crates.io
         run: cargo publish --locked
         env:
